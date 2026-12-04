@@ -55,6 +55,20 @@ def test_el_script_en_linea_del_tablero_va_por_su_huella(tmp_path):
     assert "script-src 'self';" in srv.csp_del_tablero(tmp_path / "no-existe.html")
 
 
+def test_la_csp_con_el_mapa_agrega_solo_lo_de_google(tmp_path):
+    """Con GOOGLE_MAPS_CLAVE: los dominios de Google Maps se suman a cada directiva; lo demás queda igual."""
+    sin = srv.csp_del_tablero(tmp_path / "no-existe.html")
+    con = srv.csp_del_tablero(tmp_path / "no-existe.html", mapa=True)
+    directivas = {d.split()[0]: d for d in con.split("; ")}
+    assert directivas["script-src"].startswith("script-src 'self' ")
+    assert "https://*.googleapis.com" in directivas["script-src"]
+    assert "'unsafe-inline'" not in directivas["script-src"]               # los scripts en línea siguen bloqueados
+    assert "'unsafe-inline'" in directivas["style-src"]                    # el mapa pone estilos en línea
+    assert directivas["frame-src"] == "frame-src *.google.com" and directivas["worker-src"] == "worker-src blob:"
+    for d in ("object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'"):
+        assert d in sin and d in con
+
+
 def test_con_https_tambien_hsts(tmp_path):
     async def app(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": []})

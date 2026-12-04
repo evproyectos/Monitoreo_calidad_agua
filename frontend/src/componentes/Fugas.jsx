@@ -71,8 +71,12 @@ export default function Fugas({ datos }) {
             <div className="fila eje">
               <span className="tramo" />
               <span className="celdas marcas">
+                {/* la fecha va a la derecha de su medianoche; si queda pegada al borde no cabe (en el
+                    teléfono se saldría de la pantalla): se deja solo la marca */}
                 {marcas.map(([f, i]) => (
-                  <span key={f} style={{ left: `${(100 * i) / serie.length}%` }}>{fechaDia(f).slice(0, 5)}</span>
+                  <span key={f} style={{ left: `${(100 * i) / serie.length}%` }}>
+                    {i / serie.length <= 0.89 ? fechaDia(f).slice(0, 5) : ""}
+                  </span>
                 ))}
               </span>
             </div>

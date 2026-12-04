@@ -1,5 +1,6 @@
 import { fechaHora } from "../formato.js";
 import { conNombres, haceCuanto, lugaresOrdenados, nombreDe, parametro, PARS, saludo, veredicto } from "../sencillo.js";
+import MapaLugares from "./MapaLugares.jsx";
 import { Icono } from "./Menu.jsx";
 import { ordenRed } from "./RedSensores.jsx";
 
@@ -35,7 +36,7 @@ function quienAtiende(a) {
   return a.estado === "en_atencion" ? `La atiende ${a.responsable_nombre}` : "Nadie la atiende todavía";
 }
 
-export default function Inicio({ sesion, estado, sensores, norma, nombres, anticipacion, fugas, resumen, pendientes }) {
+export default function Inicio({ sesion, estado, sensores, norma, nombres, mapa, anticipacion, fugas, resumen, pendientes }) {
   const v = veredicto({ resumen, estado, sensores, norma, nombres, anticipacion, fugas });
   const lista = lugaresOrdenados(ordenRed(sensores), norma);
   const conocidos = deSiempre(sensores, norma, nombres);
@@ -86,6 +87,9 @@ export default function Inicio({ sesion, estado, sensores, norma, nombres, antic
           </div>
         )}
       </section>
+
+      <MapaLugares clave={mapa?.clave} admin={sesion.permisos.gestionar_usuarios && sesion.inicio_sesion}
+                   sensores={sensores} norma={norma} nombres={nombres} pendientes={pendientes} estado={estado} fugas={fugas} />
 
       <div className="inicio-columnas">
         <section className="panel lugares-inicio" aria-labelledby="lugares-titulo">

@@ -10,6 +10,9 @@ Los códigos siguen guardados en las alertas: el nombre se pone al mostrarlas o 
 cambio de nombre vale también para las alertas de antes.
 
 Se guarda en la misma base que los usuarios (BASE_USUARIOS: PostgreSQL en Docker o SQLite).
+
+La ubicación de cada punto (COORDENADAS) es fija: la usa el mapa del inicio. Un sensor sin
+coordenadas sigue en la lista del inicio, pero no aparece en el mapa.
 """
 
 import html
@@ -20,18 +23,39 @@ from datetime import datetime
 from sqlalchemy import Column, DateTime, MetaData, String, Table, create_engine, delete, insert, select
 
 NOMBRE_MAX, ZONA_MAX = 60, 80
-# nombres de ejemplo para los sensores de la red de prueba, de la fuente al final de la red
+# Los 10 puntos propuestos para los sensores (Puntos_Sensores_por_Comunidad, 04/12/2026): en cada
+# comunidad de la ASADA, P1 = cabecera (donde entra el agua) y P2 = extremo (final de la calle más
+# lejana). La red de prueba (D-Town) no es la de la ASADA: cada sensor de la red de prueba se asignó
+# a un punto por su distancia a la fuente por tubería, y las parejas de sensores de los tramos de
+# fuga quedaron en comunidades vecinas o en la misma comunidad (El Molino y La Vega).
+# Nombre del lugar y zona (comunidad); el administrador los cambia en la página Lugares.
 EJEMPLOS = {
-    "J280": ("Tanque de almacenamiento", "Salida de la naciente"),
-    "J439": ("Entrada de La Lucha", "Primer tramo de la red"),
-    "J237": ("Plaza de deportes", "Centro"),
-    "J101": ("Escuela", "Centro"),
-    "J1058": ("Salón comunal", "Centro"),
-    "J69": ("Iglesia", "Camino a La Vega"),
-    "J224": ("Calle a La Vega", "Camino a La Vega"),
-    "J345": ("Barrio Los Ángeles", "Ramal norte"),
-    "J284": ("Cuesta del cementerio", "Ramal norte"),
-    "J144": ("El Carmen", "Final de la red"),
+    "J280": ("Tanque San Pedro", "San Pedro · salida del tanque"),
+    "J101": ("Escuela El Futuro", "La Lucha · extremo"),
+    "J439": ("Tanque Jabillos", "Jabillos · cabecera"),
+    "J1058": ("Vía 738, extremo oeste", "San Pedro · extremo"),
+    "J345": ("EBAIS La Lucha", "La Lucha · cabecera"),
+    "J144": ("Final de Calle Jabillos", "Jabillos · extremo"),
+    "J237": ("Escuela El Molino", "El Molino · cabecera"),
+    "J69": ("Calle El Molino Oeste", "El Molino · extremo"),
+    "J284": ("Escuela de La Vega", "La Vega · cabecera"),
+    "J224": ("Final de Calle La Vega", "La Vega · extremo"),
+}
+
+# ubicación de cada punto de medición (latitud, longitud en grados, WGS 84) para el mapa del inicio.
+# Los extremos salen de las calles de OpenStreetMap (falta confirmarlos con el fontanero) y la del
+# tanque Jabillos es la del caserío (falta tomarla con GPS en el sitio).
+COORDENADAS = {
+    "J280": (10.373985, -84.558427),
+    "J101": (10.366546, -84.549932),
+    "J439": (10.3785, -84.5446),
+    "J1058": (10.370904, -84.575076),
+    "J345": (10.355302, -84.570287),
+    "J144": (10.365785, -84.536789),
+    "J237": (10.405590, -84.526622),
+    "J69": (10.425260, -84.531069),
+    "J284": (10.421582, -84.523891),
+    "J224": (10.432916, -84.533681),
 }
 
 meta = MetaData()
@@ -76,7 +100,8 @@ class Lugares:
                 nombre, zona = guardados[c]
             else:
                 nombre, zona = EJEMPLOS.get(c, (c, ""))
-            out.append({"codigo": c, "nombre": nombre, "zona": zona, "propio": c in guardados})
+            lat, lon = COORDENADAS.get(c, (None, None))
+            out.append({"codigo": c, "nombre": nombre, "zona": zona, "propio": c in guardados, "lat": lat, "lon": lon})
         return out
 
     def nombres(self, codigos):

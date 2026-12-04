@@ -18,7 +18,9 @@ Cabeceras y tamaño (servicio.Proteccion)
   Cada respuesta lleva Content-Security-Policy (solo recursos del propio servidor), X-Frame-Options
   DENY, X-Content-Type-Options, Referrer-Policy y, con HTTPS, Strict-Transport-Security; no dice
   qué servidor es (sin "server: uvicorn"). Una solicitud de más de 256 KB (16 MB en /predict)
-  recibe 413 sin llegar a procesarse.
+  recibe 413 sin llegar a procesarse. Con GOOGLE_MAPS_CLAVE (mapa del inicio) la CSP deja cargar
+  Google Maps (servicio.CSP_MAPA) y Referrer-Policy manda a otros sitios solo el origen, que Google
+  necesita para comprobar la restricción de la clave por sitio.
 
 HTTPS
   Con CERTIFICADO_TLS y CLAVE_TLS (rutas a archivos PEM) el servicio atiende solo por HTTPS, con

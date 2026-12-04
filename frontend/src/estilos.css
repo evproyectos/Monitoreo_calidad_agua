@@ -456,6 +456,12 @@ p.nota { margin: 4px 0 0; }
 .calor-tramos .celdas i:hover { outline: 1.5px solid var(--tinta); outline-offset: -1px; }
 .calor-tramos .marcas { position: relative; display: block; height: 18px; background: none; border-radius: 0; overflow: visible; }
 .calor-tramos .marcas span { position: absolute; top: 2px; font-size: 11px; color: var(--tinta-2); white-space: nowrap; border-left: 1px solid var(--linea); padding-left: 3px; }
+.calor-tramos .marcas span:empty { height: 14px; }
+/* con el panel angosto (columna lateral en el escritorio) no caben las 7 fechas: una sí y otra no */
+.calor-tramos .marcas { container-type: inline-size; }
+@container (max-width: 260px) {
+  .calor-tramos .marcas span:nth-last-child(even) { color: transparent; }
+}
 .punta-tramo { position: absolute; top: -8px; transform: translateY(-100%); pointer-events: none; z-index: 5; min-width: 210px; }
 
 /* mapa de calor por sensor */
@@ -545,6 +551,10 @@ p.nota { margin: 4px 0 0; }
 .pestanas button { border: 0; background: none; padding: 16px 14px 14px; font-size: 14px; font-weight: 500; color: var(--tinta-2); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
 .pestanas button:hover { color: var(--primario); }
 .pestanas button[aria-selected="true"] { color: var(--primario); border-bottom-color: var(--primario); }
+@media (max-width: 360px) {
+  .pestanas { padding: 0 8px; gap: 0; }
+  .pestanas button { padding: 14px 8px 12px; font-size: 13px; }
+}
 .pestana-cuerpo { padding: 20px 22px 24px; display: grid; gap: 14px; }
 .pestana-cuerpo .formulario { max-width: 520px; }
 .datos-perfil { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 24px; }
@@ -871,6 +881,18 @@ a.boton { display: inline-flex; align-items: center; justify-content: center; te
 .enlace-detallada { margin: 0; color: var(--tinta-2); }
 .enlace-detallada a { color: var(--primario); font-weight: 500; }
 
+/* mapa de los lugares (inicio, Google Maps) */
+.mapa-lugares { padding: 0; overflow: hidden; }
+.mapa-caja { height: 360px; background: var(--rejilla); }
+.mapa-marco { position: relative; }
+.mapa-cargando { position: absolute; inset: 0 auto auto 0; margin: 0; padding: 16px 20px; }
+.mapa-aviso { margin: 0; padding: 16px 20px; }
+.mapa-leyenda { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 12px 20px; list-style: none; font-size: 14px; color: var(--tinta); border-top: 1px solid var(--linea); }
+.mapa-leyenda li { display: inline-flex; align-items: center; gap: 8px; }
+.mapa-leyenda .punto { width: 12px; height: 12px; border-radius: 50%; background: var(--tp); box-shadow: 0 0 0 2px var(--superficie), 0 0 0 3px var(--linea); }
+.mapa-leyenda .linea-fuga { width: 22px; border-top: 3px dashed var(--alarma-punto); }
+.mapa-faltan { margin: 0; padding: 0 20px 12px; }
+
 /* un lugar */
 .lugar { display: flex; flex-direction: column; gap: 16px; max-width: 1000px; }
 .lugar-zona { margin: -8px 0 0; color: var(--tinta-2); }
@@ -951,6 +973,7 @@ a.boton { display: inline-flex; align-items: center; justify-content: center; te
   .inicio-columnas { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "atender" "lugares" "glosario"; }
 }
 @media (max-width: 640px) {
+  .mapa-caja { height: 280px; }
   .inicio { gap: 16px; }
   .saludo-fila h2 { font-size: 19px; }
   .veredicto { padding: 20px; gap: 16px; }

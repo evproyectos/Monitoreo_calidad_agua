@@ -98,10 +98,10 @@ export default function App({ sesion, onSalir, onActualizar }) {
   const pie = (
     <>
       <span>{new Date().getFullYear()} © ASADA La Lucha · Alertas tempranas de calidad del agua</span>
-      <span>
-        Datos meteorológicos: <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo.com</a>,
-        licencia <a href="https://creativecommons.org/licenses/by/4.0/deed.es" target="_blank" rel="noreferrer">CC BY 4.0</a>
-      </span>
+      {/* Quitado por ahora (04/12/2026): el crédito que pide la licencia CC BY 4.0 de los datos de
+          Open-Meteo (lluvia y pronóstico). Antes de publicar el tablero, volver a poner:
+          Datos meteorológicos: <a href="https://open-meteo.com/">Open-Meteo.com</a>, licencia
+          <a href="https://creativecommons.org/licenses/by/4.0/deed.es">CC BY 4.0</a> */}
     </>
   );
 
@@ -124,7 +124,7 @@ export default function App({ sesion, onSalir, onActualizar }) {
 
       {vista === "inicio" && (lista.length > 0 ? (
         <Inicio sesion={sesion} estado={estado.datos} sensores={lista} norma={norma} nombres={nombres}
-                anticipacion={anticipacion.datos} fugas={fugas.datos} resumen={resumen} pendientes={pendientes.datos} />
+                mapa={lugares.datos?.mapa} anticipacion={anticipacion.datos} fugas={fugas.datos} resumen={resumen} pendientes={pendientes.datos} />
       ) : !sinServicio && <p className="panel vacio">{resumen.texto}</p>)}
 
       <Suspense fallback={cargando}>
@@ -178,8 +178,6 @@ export default function App({ sesion, onSalir, onActualizar }) {
           </section>
         </div>
       )}
-
-      {/* crédito que pide la licencia CC BY 4.0 de los datos de Open-Meteo (lluvia y pronóstico) */}
     </Estructura>
   );
 }

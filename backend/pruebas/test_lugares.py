@@ -24,16 +24,17 @@ def lugares(tmp_path):
 def test_sin_cambios_usa_los_ejemplos_y_si_no_el_codigo(lugares):
     lista = lugares.lista(CODIGOS)
     assert [x["codigo"] for x in lista] == CODIGOS                       # en el orden pedido
-    assert lista[0] == {"codigo": "J280", "nombre": "Tanque de almacenamiento", "zona": "Salida de la naciente",
-                        "propio": False}
+    assert lista[0] == {"codigo": "J280", "nombre": "Tanque San Pedro", "zona": "San Pedro · salida del tanque",
+                        "propio": False, "lat": 10.373985, "lon": -84.558427}
     assert lista[1]["nombre"] == "J10" and lista[1]["zona"] == ""        # sin ejemplo: el código
 
 
 def test_el_administrador_cambia_los_nombres(lugares):
     lugares.guardar([{"codigo": "J10", "nombre": "  Pulpería   La Esquina ", "zona": "Centro"}], CODIGOS, por="a@b.cr")
     por_codigo = {x["codigo"]: x for x in lugares.lista(CODIGOS)}
-    assert por_codigo["J10"] == {"codigo": "J10", "nombre": "Pulpería La Esquina", "zona": "Centro", "propio": True}
-    assert lugares.nombres(CODIGOS)["J280"] == "Tanque de almacenamiento"
+    assert por_codigo["J10"] == {"codigo": "J10", "nombre": "Pulpería La Esquina", "zona": "Centro", "propio": True,
+                                 "lat": None, "lon": None}
+    assert lugares.nombres(CODIGOS)["J280"] == "Tanque San Pedro"
     # en otra instancia (otro proceso, o al reiniciar) sigue igual
     otra = lg.Lugares(str(lugares.motor.url))
     assert otra.nombres(CODIGOS)["J10"] == "Pulpería La Esquina"
@@ -43,11 +44,27 @@ def test_el_administrador_cambia_los_nombres(lugares):
     ({"codigo": "J999", "nombre": "X"}, "No hay ningún sensor J999"),
     ({"codigo": "J10", "nombre": "   "}, "Falta el nombre"),
     ({"codigo": "J10", "nombre": "x" * (lg.NOMBRE_MAX + 1)}, "hasta"),
-    ({"codigo": "J10", "nombre": "escuela"}, "no pueden llamarse igual"),           # J101 ya es «Escuela»
+    ({"codigo": "J10", "nombre": "escuela el futuro"}, "no pueden llamarse igual"),  # J101 ya es «Escuela El Futuro»
 ])
 def test_validaciones(lugares, cambio, mensaje):
     with pytest.raises(lg.ErrorLugares, match=mensaje):
         lugares.guardar([cambio], CODIGOS)
+
+
+def test_la_ubicacion_de_cada_lugar_para_el_mapa(lugares, monkeypatch):
+    """Las coordenadas son fijas (COORDENADAS); un sensor sin ellas queda fuera del mapa (lat y lon None)."""
+    monkeypatch.setattr(lg, "COORDENADAS", {"J280": (10.0123, -84.5678)})
+    por_codigo = {x["codigo"]: x for x in lugares.lista(CODIGOS)}
+    assert (por_codigo["J280"]["lat"], por_codigo["J280"]["lon"]) == (10.0123, -84.5678)
+    assert por_codigo["J101"]["lat"] is None and por_codigo["J101"]["lon"] is None
+
+
+def test_los_diez_puntos_de_la_red_tienen_nombre_y_ubicacion():
+    """Los 10 sensores del sistema: cada uno con su lugar de ejemplo y sus coordenadas en la zona de la ASADA."""
+    assert set(lg.EJEMPLOS) == set(lg.COORDENADAS) and len(lg.COORDENADAS) == 10
+    assert len({n for n, _ in lg.EJEMPLOS.values()}) == 10                # sin nombres repetidos
+    for lat, lon in lg.COORDENADAS.values():
+        assert 10.3 < lat < 10.5 and -84.6 < lon < -84.5                  # La Lucha, San Carlos
 
 
 def test_codigos_por_nombres_en_los_mensajes():
@@ -102,7 +119,7 @@ def test_todos_ven_los_lugares_y_solo_el_administrador_los_cambia(api):
     entrar(api, "beto@asada.cr")
     r = api.get("/api/lugares")
     assert r.status_code == 200
-    assert {x["codigo"]: x["nombre"] for x in r.json()["lugares"]}["J280"] == "Tanque de almacenamiento"
+    assert {x["codigo"]: x["nombre"] for x in r.json()["lugares"]}["J280"] == "Tanque San Pedro"
     cambio = {"lugares": [{"codigo": "J10", "nombre": "Plaza", "zona": "Centro"}]}
     assert api.put("/api/lugares", json=cambio).status_code == 403
     entrar(api, "admin@asada.cr")
@@ -113,3 +130,28 @@ def test_todos_ven_los_lugares_y_solo_el_administrador_los_cambia(api):
     assert r.status_code == 422
     r = api.put("/api/lugares", json={"lugares": [{"codigo": "NO", "nombre": "Otro"}]})
     assert r.status_code == 400 and "No hay ningún sensor" in r.json()["detail"]["error"]
+
+
+def test_la_clave_del_mapa_va_con_los_lugares(api):
+    """Sin GOOGLE_MAPS_CLAVE el tablero recibe clave None (el panel avisa que falta)."""
+    entrar(api, "beto@asada.cr")
+    assert api.get("/api/lugares").json()["mapa"] == {"clave": None}
+
+
+def test_con_clave_del_mapa(tmp_path, monkeypatch):
+    """Con la clave, /api/lugares la entrega a quien tiene sesión y la CSP deja cargar Google Maps."""
+    monkeypatch.delenv("TELEGRAM_TOKEN", raising=False)
+    monkeypatch.setattr(srv, "Motor", lambda cfg: Motor(cfg, ModelosFalsos(), registrar=False))
+    monkeypatch.setattr(srv, "ClienteDatos", lambda url: type("D", (), {"lecturas_desde": lambda self, d=None: []})())
+    cfg = configuracion(tmp_path, inicio_sesion=True, google_maps_clave="clave-de-mapa-de-prueba")
+    us.Usuarios(cfg.base_usuarios).crear("Beto", "beto@asada.cr", "junta", CLAVE, debe_cambiar=False)
+    with TestClient(srv.crear_app(cfg)) as c:
+        assert c.get("/api/lugares").status_code == 401                 # sin sesión, ni la clave ni los lugares
+        entrar(c, "beto@asada.cr")
+        r = c.get("/api/lugares")
+        assert r.json()["mapa"] == {"clave": "clave-de-mapa-de-prueba"}
+        csp = r.headers["content-security-policy"]
+        assert "https://*.googleapis.com" in csp and "frame-src *.google.com" in csp
+        assert "frame-ancestors 'none'" in csp and "object-src 'none'" in csp
+        # la clave se restringe por sitio: a Google le llega el origen (no la ruta)
+        assert r.headers["referrer-policy"] == "strict-origin-when-cross-origin"

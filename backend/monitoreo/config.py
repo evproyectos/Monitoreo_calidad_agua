@@ -76,6 +76,9 @@ class Config:
         os.environ.get("TRABAJADORES_PREDICCION") or _trabajadores_por_defecto()))
 
     base_usuarios: Optional[str] = field(default_factory=lambda: os.environ.get("BASE_USUARIOS") or None)
+    # mapa de los lugares en el inicio (Google Maps JavaScript API); sin clave, el panel avisa que falta
+    google_maps_clave: Optional[str] = field(default_factory=lambda: os.environ.get("GOOGLE_MAPS_CLAVE", "").strip()
+                                             or None)
     inicio_sesion: bool = field(default_factory=lambda: os.environ.get("INICIO_SESION", "si").strip().lower()
                                 not in ("no", "0", "false"))
 

@@ -22,7 +22,8 @@ del motor.
   GET /api/rendimiento                  F1 de las alarmas en los últimos 7 días e historial diario (RNF-003)
   GET/POST /api/rendimiento/no-detectados  eventos que ocurrieron sin alerta (falsos negativos)
   GET /api/referencias                  norma, tolerancias de la meta y umbral del detector
-  GET/PUT /api/lugares                  nombre y zona de cada punto de medición (cambiarlos: administrador)
+  GET/PUT /api/lugares                  nombre, zona y ubicación de cada punto de medición y la clave del mapa
+                                        (cambiar los nombres: administrador)
   GET /                                 dashboard (React, compilado en frontend/dist)
 
 Uso (desde backend/):  python -m monitoreo.servicio            → http://127.0.0.1:8001
@@ -81,6 +82,19 @@ LIMITE_CUERPO_PREDICT = 16 * 1024 * 1024    # /predict/fugas: 8 días de lectura
 CSP = ("default-src 'self'; script-src 'self'{scripts}; style-src 'self'; img-src 'self' data:; "
        "font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; "
        "frame-ancestors 'none'")
+# Con GOOGLE_MAPS_CLAVE, el mapa del inicio: los dominios que pide Google Maps (guía de CSP de la Maps
+# JavaScript API). El mapa pone estilos en línea, así que style-src lleva 'unsafe-inline'; los
+# scripts siguen limitados a este servidor, a las huellas de index.html y a los dominios de Google.
+CSP_MAPA = {
+    "script-src": "https://*.googleapis.com https://*.gstatic.com *.google.com https://*.ggpht.com "
+                  "*.googleusercontent.com blob:",
+    "style-src": "'unsafe-inline' https://fonts.googleapis.com",
+    "img-src": "https://*.googleapis.com https://*.gstatic.com *.google.com *.googleusercontent.com",
+    "font-src": "https://fonts.gstatic.com",
+    "connect-src": "https://*.googleapis.com *.google.com https://*.gstatic.com data: blob:",
+    "frame-src": "*.google.com",
+    "worker-src": "blob:",
+}
 # Swagger UI y ReDoc (FastAPI) se cargan de cdn.jsdelivr.net y llevan un script en la página
 CSP_DOCS = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
@@ -88,17 +102,18 @@ CSP_DOCS = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.j
             "font-src 'self' https://fonts.gstatic.com; worker-src 'self' blob:; connect-src 'self'; "
             "object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 CABECERAS = [(b"x-content-type-options", b"nosniff"), (b"x-frame-options", b"DENY"),
-             (b"referrer-policy", b"same-origin"), (b"cross-origin-opener-policy", b"same-origin"),
+             (b"cross-origin-opener-policy", b"same-origin"),
              (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=()")]
 
 
-def csp_del_tablero(index_html):
+def csp_del_tablero(index_html, mapa=False):
     """
     La CSP con la huella (SHA-256) de cada script en línea de index.html: el que pide la sesión y
     los primeros datos mientras baja el JavaScript (RNF-001). Así ese script corre y cualquier otro
     script en línea (uno inyectado, por ejemplo) no. Se calcula del archivo compilado, de modo que
     sigue valiendo si el script cambia. Los saltos de línea van como LF, igual que los cuenta el
-    navegador, aunque el archivo tenga CRLF (git en Windows).
+    navegador, aunque el archivo tenga CRLF (git en Windows). Con `mapa`, agrega lo que necesita
+    Google Maps (CSP_MAPA).
     """
     try:
         html = Path(index_html).read_text(encoding="utf-8")
@@ -107,7 +122,21 @@ def csp_del_tablero(index_html):
     html = html.replace("\r\n", "\n").replace("\r", "\n")
     huellas = [base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()
                for s in re.findall(r"<script>(.*?)</script>", html, flags=re.S)]
-    return CSP.format(scripts="".join(f" 'sha256-{h}'" for h in huellas))
+    csp = CSP.format(scripts="".join(f" 'sha256-{h}'" for h in huellas))
+    return con_mapa(csp) if mapa else csp
+
+
+def con_mapa(csp):
+    """Agrega a cada directiva de la CSP los orígenes de CSP_MAPA (y las que no estaban, al final)."""
+    directivas = [d.strip() for d in csp.split(";") if d.strip()]
+    nombres = [d.split()[0] for d in directivas]
+    for nombre, origenes in CSP_MAPA.items():
+        if nombre in nombres:
+            i = nombres.index(nombre)
+            directivas[i] = f"{directivas[i]} {origenes}"
+        else:
+            directivas.append(f"{nombre} {origenes}")
+    return "; ".join(directivas)
 
 
 class Proteccion:
@@ -118,8 +147,11 @@ class Proteccion:
     (chunked) se juntan hasta el límite y, si lo pasa, se corta sin leer el resto.
     """
 
-    def __init__(self, app, https=False, csp=None):
+    def __init__(self, app, https=False, csp=None, mapa=False):
         self.app, self.https, self.csp = app, https, csp or CSP.format(scripts="")
+        # la clave de Google Maps se restringe por sitio: Google tiene que ver de qué sitio viene la
+        # solicitud. Con el mapa se manda solo el origen (sin la ruta) a otros sitios; sin él, nada.
+        self.referrer = b"strict-origin-when-cross-origin" if mapa else b"same-origin"
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -127,7 +159,7 @@ class Proteccion:
         ruta = scope["path"]
         limite = LIMITE_CUERPO_PREDICT if ruta.startswith("/predict/") else LIMITE_CUERPO
         csp = CSP_DOCS if ruta in ("/docs", "/redoc") else self.csp
-        extra = [*CABECERAS, (b"content-security-policy", csp.encode())]
+        extra = [*CABECERAS, (b"referrer-policy", self.referrer), (b"content-security-policy", csp.encode())]
         if self.https:
             extra.append((b"strict-transport-security", b"max-age=31536000"))
 
@@ -320,8 +352,11 @@ def _instalar_sesiones(app, cfg, cuentas):
             codigo, u = cuentas.iniciar_sesion(datos.correo, datos.contrasena, origen(request))
         except usuarios_.ErrorUsuarios as e:
             raise HTTPException(e.codigo, {"error": e.mensaje})
+        # Secure también detrás de un proxy con HTTPS (Caddy en AWS: uvicorn toma el esquema de
+        # X-Forwarded-Proto si FORWARDED_ALLOW_IPS confía en el proxy)
+        segura = bool(cfg.certificado_tls) or request.url.scheme == "https"
         response.set_cookie(COOKIE, codigo, max_age=int(usuarios_.DURACION_SESION.total_seconds()), httponly=True,
-                            samesite="strict", secure=bool(cfg.certificado_tls), path="/")
+                            samesite="strict", secure=segura, path="/")
         return respuesta_usuario(u)
 
     @app.delete("/api/sesion")
@@ -715,7 +750,8 @@ def crear_app(cfg=None):
     # nombre, se guardan en el navegador por un año: cambian de nombre cuando cambian.
     app.add_middleware(GZipMiddleware, minimum_size=1000)
     app.add_middleware(Proteccion, https=bool(cfg.certificado_tls),      # el último agregado queda por fuera
-                       csp=csp_del_tablero(DIST / "index.html"))
+                       csp=csp_del_tablero(DIST / "index.html", mapa=bool(cfg.google_maps_clave)),
+                       mapa=bool(cfg.google_maps_clave))
 
     @app.middleware("http")
     async def guardar_assets(request: Request, call_next):
@@ -942,7 +978,7 @@ def crear_app(cfg=None):
         """Nombre y zona de cada punto de medición (vista sencilla). `propio`: lo puso el administrador."""
         s = servicio()
         return {"lugares": lugares.lista(s.motor.sensores), "nombre_max": lugares_.NOMBRE_MAX,
-                "zona_max": lugares_.ZONA_MAX}
+                "zona_max": lugares_.ZONA_MAX, "mapa": {"clave": cfg.google_maps_clave}}
 
     @app.put("/api/lugares")
     def guardar_lugares(datos: NombresLugares, request: Request):
