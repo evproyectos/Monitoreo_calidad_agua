@@ -132,6 +132,26 @@ def test_anticipacion_opcional(carpeta, carpeta_con_anticipacion):
     assert (P[1] == 0).all() and P[3].between(0, 1).all()        # tipos sin ejemplos: 0
 
 
+def test_anticipacion_combinada(tmp_path, carpeta_con_anticipacion):
+    """El notebook 09 puede elegir el promedio de dos modelos de árboles: el paquete trae la lista."""
+    from calidad_agua import anticipacion
+    for f in carpeta_con_anticipacion.iterdir():
+        (tmp_path / f.name).write_bytes(f.read_bytes())
+    paq = joblib.load(tmp_path / "anticipacion_24h.joblib")
+    w = calidad.lecturas_operativas(tabla_lecturas(24 * 6))
+    T, _ = anticipacion.tabla(anticipacion.horario(w), pronostico=PronosticoConstante().ventanas(
+        anticipacion.horario(w).index))
+    y = np.zeros(len(T), int)
+    y[40:60] = 3
+    paq.update({"nombre": "árboles + bosque", "modelo": [paq["modelo"], anticipacion.entrenar_bosque(T, y)]})
+    joblib.dump(paq, tmp_path / "anticipacion_24h.joblib")
+    m = Modelos(tmp_path, modo="arboles", pronostico=PronosticoConstante())
+    assert m.version["anticipacion"]["modelo"] == "árboles + bosque"
+    horas = pd.DatetimeIndex([pd.Timestamp("2026-05-02 04:00"), pd.Timestamp("2026-05-02 05:00")])
+    P = m.anticipar(anticipacion.horario(calidad.lecturas_operativas(tabla_lecturas(30))), horas)
+    assert list(P.columns) == anticipacion.CODIGOS and (P[1] == 0).all() and P[3].between(0, 1).all()
+
+
 def test_anticipacion_de_una_version_anterior(tmp_path, carpeta_con_anticipacion):
     for f in carpeta_con_anticipacion.iterdir():
         (tmp_path / f.name).write_bytes(f.read_bytes())
