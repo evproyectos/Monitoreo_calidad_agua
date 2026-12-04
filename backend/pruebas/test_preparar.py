@@ -59,11 +59,33 @@ def test_no_reemplaza_los_modelos_de_esta_maquina(preparar, tmp_path, capsys):
     carpeta = preparar.MODELO / "modelos"
     carpeta.mkdir()
     (carpeta / "a.joblib").write_bytes(b"reentrenado aqui")
-    assert _correr(preparar) == 0                       # falta b: descarga, pero a se queda
-    assert (carpeta / "a.joblib").read_bytes() == b"reentrenado aqui"
-    assert (carpeta / "b.keras").read_bytes() == b"modelo b"
+    (carpeta / "b.keras").write_bytes(b"reentrenado aqui")
     assert _correr(preparar) == 0
-    assert "distinto del release en 1 archivo" in capsys.readouterr().out
+    assert (carpeta / "a.joblib").read_bytes() == b"reentrenado aqui"
+    assert "distinto del release en 2 archivo" in capsys.readouterr().out
+
+
+def test_modelos_de_esta_maquina_que_ya_no_usan_algo_del_release(preparar, tmp_path, capsys, monkeypatch):
+    """Un reentrenamiento puede dejar de usar archivos del release (la LSTM de anticipación): no se
+    descargan ni se mezclan con los de esta máquina, aunque el release no esté (como el 404 del 04/12)."""
+    _release(tmp_path, preparar.MODELO, {"a.joblib": b"modelo a", "b.keras": b"modelo b"})
+    monkeypatch.setenv("ARTEFACTOS_URL", (tmp_path / "no_existe").as_uri())
+    carpeta = preparar.MODELO / "modelos"
+    carpeta.mkdir()
+    (carpeta / "a.joblib").write_bytes(b"reentrenado aqui")
+    assert _correr(preparar) == 0
+    assert not (carpeta / "b.keras").exists()
+    assert "estos modelos no lo usan: b.keras" in capsys.readouterr().out
+
+
+def test_completa_los_modelos_del_release(preparar, tmp_path):
+    """Si lo que hay es del release (una descarga a medias), se completa lo que falta."""
+    _release(tmp_path, preparar.MODELO, {"a.joblib": b"modelo a", "b.keras": b"modelo b"})
+    carpeta = preparar.MODELO / "modelos"
+    carpeta.mkdir()
+    (carpeta / "a.joblib").write_bytes(b"modelo a")
+    assert _correr(preparar) == 0
+    assert (carpeta / "b.keras").read_bytes() == b"modelo b"
 
 
 def test_huella_distinta_no_descomprime(preparar, tmp_path, capsys):

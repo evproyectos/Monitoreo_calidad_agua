@@ -6,6 +6,9 @@ Lee Modelo_calidad_agua/artefactos.json (lo escribe herramientas/publicar_modelo
 archivo del release de GitHub que ahí se nombra:
   - si lo que trae ya está en la carpeta (por ejemplo, los modelos entrenados en esta máquina), no
     descarga nada ni lo cambia: avisa si los modelos son distintos de los del release;
+  - si la carpeta tiene modelos entrenados en esta máquina (distintos de los del release) pero le
+    faltan archivos del release, tampoco descarga: un reentrenamiento puede dejar de usar algunos
+    (la LSTM de anticipación, por ejemplo) y mezclarlos con los del release no tendría sentido;
   - si falta, lo descarga (con 4 intentos y espera creciente entre ellos), comprueba su huella
     SHA-256 y lo descomprime.
 Así, correrlo dos veces da lo mismo que una (idempotente).
@@ -67,6 +70,11 @@ def preparar(archivo, base_url):
     carpeta = MODELO / archivo["destino"]
     contenido = archivo["contenido"]
     faltan = [n for n in contenido if not (carpeta / n).is_file()]
+    propios = [n for n, h in contenido.items() if h and n not in faltan and sha256(carpeta / n) != h]
+    if faltan and propios:
+        print(f"{archivo['nombre']}: la carpeta tiene modelos entrenados en esta máquina (distintos del release); "
+              f"no se descarga lo que falta del release porque estos modelos no lo usan: {', '.join(faltan)}")
+        return
     if not faltan:
         distintos = [n for n, h in contenido.items() if h and sha256(carpeta / n) != h]
         if distintos:

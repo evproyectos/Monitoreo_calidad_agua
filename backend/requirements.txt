@@ -3,6 +3,9 @@
 # sorpresa. Para actualizar: subir el número, correr las pruebas y
 # `pip-audit -r backend/requirements.txt`.
 fastapi==0.162.0
+# fastapi 0.162 pide opentelemetry-api>=1.44 y llama a get_logger con argumentos por posición;
+# desde la 1.46 esos argumentos son solo por nombre y cada solicitud da error 500
+opentelemetry-api==1.45.3
 uvicorn[standard]==0.54.0
 requests==2.34.2
 python-dotenv==1.2.3
