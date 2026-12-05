@@ -171,8 +171,15 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              # Los repositorios creados en GitHub despues del 15/07/2026 firman con el formato
+              # repo:dueno@ID/repo@ID:...; los anteriores, con repo:dueno/repo:... Se aceptan los dos.
               StringLike:
-                token.actions.githubusercontent.com:sub: !Sub "repo:${RepositorioGitHub}:*"
+                token.actions.githubusercontent.com:sub:
+                  - !Sub "repo:${RepositorioGitHub}:*"
+                  - !Sub
+                    - "repo:${Dueno}@*/${Repo}@*:*"
+                    - Dueno: !Select [0, !Split ["/", !Ref RepositorioGitHub]]
+                      Repo: !Select [1, !Split ["/", !Ref RepositorioGitHub]]
       Policies:
         - PolicyName: encender-apagar-desplegar
           PolicyDocument:
