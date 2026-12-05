@@ -43,7 +43,8 @@ if [ -z "${ALERTAS_ACTUALIZADO:-}" ]; then
 fi
 
 log "2. secretos -> .env"
-umask 077
+(
+umask 077                         # solo el .env queda privado; lo demás, con permisos normales
 {
   echo "# lo escribe arrancar.sh con los parámetros /$PREFIJO/env/* de AWS: no editar aquí"
   aws ssm get-parameters-by-path --path "/$PREFIJO/env/" --with-decryption --recursive \
@@ -53,6 +54,7 @@ umask 077
   echo "URL_DASHBOARD=https://$DOMINIO"
 } > "$ENV.nuevo"
 mv "$ENV.nuevo" "$ENV"
+)
 
 log "3. DuckDNS -> IP de esta máquina"
 TOKEN_DUCKDNS=$(parametro duckdns_token)
@@ -68,6 +70,9 @@ log "4. modelos y datos del simulador (s3://$BUCKET)"
 mkdir -p "$BASE/Modelo_calidad_agua/modelos" "$BASE/Simulador_sensor/datos"
 aws s3 sync --only-show-errors --delete "s3://$BUCKET/modelos/" "$BASE/Modelo_calidad_agua/modelos/"
 aws s3 sync --only-show-errors --delete "s3://$BUCKET/datos/" "$BASE/Simulador_sensor/datos/"
+# el simulador crea estas carpetas al importar sus rutas, pero aquí las ve de solo lectura: S3 no
+# guarda carpetas vacías, así que se crean antes (las demás vienen con los archivos)
+mkdir -p "$BASE/Simulador_sensor/datos/redes" "$BASE/Simulador_sensor/datos/dtown/escenario"
 
 log "5. imágenes y servicios"
 TOKEN_GHCR=$(parametro ghcr_token)
