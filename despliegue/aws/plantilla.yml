@@ -1,0 +1,208 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Alertas tempranas de calidad del agua (ASADA La Lucha) - demostracion en una maquina EC2 que se
+  enciende y apaga desde GitHub Actions. Ver despliegue/aws/LEEME.md.
+
+Parameters:
+  TipoInstancia:
+    Type: String
+    Default: t3.xlarge
+    AllowedValues: [t3.large, t3.xlarge, t3.2xlarge]
+    Description: t3.xlarge (4 vCPU, 16 GB) cumple la latencia con 10 usuarios; t3.large (2 vCPU) alcanza para mostrarlo.
+  Subdominio:
+    Type: String
+    Default: alertas-lalucha
+    Description: Nombre en DuckDNS (queda <subdominio>.duckdns.org).
+  RepositorioGitHub:
+    Type: String
+    Default: evproyectos/Monitoreo_calidad_agua
+    Description: Repositorio que puede encender, apagar y desplegar (sus workflows de GitHub Actions).
+  Rama:
+    Type: String
+    Default: diez-sensores
+    Description: Rama del repositorio que usa la maquina (compose.yml, Caddyfile y arrancar.sh).
+  HorasEncendida:
+    Type: Number
+    Default: 4
+    MinValue: 1
+    MaxValue: 24
+    Description: La maquina se apaga sola tantas horas despues de encender (o de cada despliegue).
+  CrearProveedorOIDC:
+    Type: String
+    Default: "si"
+    AllowedValues: ["si", "no"]
+    Description: '"no" si la cuenta ya tiene el proveedor OIDC de GitHub (token.actions.githubusercontent.com).'
+
+Conditions:
+  ConProveedor: !Equals [!Ref CrearProveedorOIDC, "si"]
+
+Resources:
+  # ------------------------------------------------------------------ modelos y datos del simulador
+  Artefactos:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+
+  # ------------------------------------------------------------------ la máquina
+  RolMaquina:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore      # Session Manager y Run Command, sin SSH
+      Policies:
+        - PolicyName: artefactos-y-parametros
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:ListBucket]
+                Resource: !GetAtt Artefactos.Arn
+              - Effect: Allow
+                Action: [s3:GetObject]
+                Resource: !Sub "${Artefactos.Arn}/*"
+              - Effect: Allow
+                Action: [ssm:GetParameter, ssm:GetParameters, ssm:GetParametersByPath]
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Subdominio}/*"
+
+  PerfilMaquina:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref RolMaquina]
+
+  Cortafuegos:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Solo HTTP (para el certificado y la redireccion) y HTTPS
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIpv6: "::/0"}
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIpv6: "::/0"}
+
+  Maquina:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: "{{resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id}}"
+      InstanceType: !Ref TipoInstancia
+      IamInstanceProfile: !Ref PerfilMaquina
+      SecurityGroupIds: [!GetAtt Cortafuegos.GroupId]
+      InstanceInitiatedShutdownBehavior: stop                 # el apagado automático la detiene, no la borra
+      MetadataOptions: {HttpTokens: required}
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: {VolumeSize: 40, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+      Tags:
+        - {Key: Name, Value: !Sub "${Subdominio}-demo"}
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # primera vez: Docker, AWS CLI, el repositorio y el servicio que arranca todo en cada encendido
+          set -euxo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y ca-certificates curl git unzip
+          curl -fsSL https://get.docker.com | sh
+          snap install aws-cli --classic
+          cat > /etc/alertas.conf <<'CONF'
+          BUCKET=${Artefactos}
+          PREFIJO=${Subdominio}
+          SUBDOMINIO=${Subdominio}
+          HORAS_ENCENDIDA=${HorasEncendida}
+          RAMA=${Rama}
+          AWS_DEFAULT_REGION=${AWS::Region}
+          CONF
+          mkdir -p /opt/alertas
+          git clone --branch ${Rama} https://github.com/${RepositorioGitHub}.git /opt/alertas/Monitoreo_calidad_agua
+          chmod +x /opt/alertas/Monitoreo_calidad_agua/despliegue/aws/arrancar.sh
+          cat > /etc/systemd/system/alertas-demo.service <<'UNIDAD'
+          [Unit]
+          Description=Alertas tempranas de calidad del agua (demostracion)
+          After=network-online.target docker.service
+          Wants=network-online.target
+          Requires=docker.service
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          Environment=PATH=/snap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          ExecStart=/bin/bash /opt/alertas/Monitoreo_calidad_agua/despliegue/aws/arrancar.sh
+          TimeoutStartSec=1800
+
+          [Install]
+          WantedBy=multi-user.target
+          UNIDAD
+          systemctl daemon-reload
+          systemctl enable --now alertas-demo.service
+
+  # ------------------------------------------------------------------ GitHub Actions (sin claves guardadas)
+  ProveedorGitHub:
+    Type: AWS::IAM::OIDCProvider
+    Condition: ConProveedor
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+      ThumbprintList:
+        - 6938fd4d98bab03faadb97b34396831e3780aea1
+        - 1c58a3a8518e8759bf075b76b750d4f2df264fcd
+
+  RolGitHub:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              StringLike:
+                token.actions.githubusercontent.com:sub: !Sub "repo:${RepositorioGitHub}:*"
+      Policies:
+        - PolicyName: encender-apagar-desplegar
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [ec2:StartInstances, ec2:StopInstances]
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Maquina}"
+              - Effect: Allow
+                Action: [ec2:DescribeInstances, ec2:DescribeInstanceStatus]
+                Resource: "*"
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Maquina}"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}::document/AWS-RunShellScript"
+              - Effect: Allow
+                Action: [ssm:GetCommandInvocation, ssm:ListCommandInvocations]
+                Resource: "*"
+
+Outputs:
+  Maquina:
+    Description: Id de la maquina (variable AWS_MAQUINA en GitHub)
+    Value: !Ref Maquina
+  RolGitHub:
+    Description: Rol que asumen los workflows (secreto AWS_ROL en GitHub)
+    Value: !GetAtt RolGitHub.Arn
+  Bucket:
+    Description: Bucket donde se suben modelos/ y datos/
+    Value: !Ref Artefactos
+  Tablero:
+    Description: Direccion del tablero
+    Value: !Sub "https://${Subdominio}.duckdns.org"

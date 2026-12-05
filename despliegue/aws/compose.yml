@@ -1,0 +1,108 @@
+# Sistema completo en AWS para la demostración (despliegue/aws/LEEME.md).
+#
+# Lo arranca arrancar.sh en la máquina EC2, desde esta carpeta:
+#     docker compose -f compose.yml up -d
+#
+# Diferencias con el docker-compose.yml de la raíz (el de la PC):
+#   - las imágenes del servicio y del simulador vienen ya construidas de GitHub (ghcr.io), las arma
+#     el workflow "Imágenes para AWS"; la máquina no compila nada;
+#   - Caddy atiende HTTPS en el dominio (DOMINIO, por ejemplo alertas-lalucha.duckdns.org) con un
+#     certificado de Let's Encrypt que saca y renueva solo, y pasa todo al servicio;
+#   - los modelos y los datos del simulador los baja arrancar.sh del bucket S3 (no se versionan);
+#   - sin `preparar` (los modelos ya están) ni mailpit.
+# Carpetas en la máquina: /opt/alertas/{Monitoreo_calidad_agua, Modelo_calidad_agua, Simulador_sensor}.
+
+services:
+  caddy:
+    image: caddy:2.11.9
+    environment:
+      DOMINIO: ${DOMINIO:?falta DOMINIO}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_datos:/data                     # certificados: no se piden de nuevo en cada arranque
+      - caddy_config:/config
+    depends_on:
+      monitoreo: {condition: service_started}
+    restart: unless-stopped
+
+  monitoreo:
+    image: ghcr.io/evproyectos/monitoreo-calidad-agua:${ETIQUETA:-latest}
+    env_file:
+      - path: ../../.env                      # lo escribe arrancar.sh con los parámetros de AWS
+        required: false
+    environment:
+      TZ: America/Costa_Rica
+      URL_DATOS: http://datos:8000
+      MLFLOW_URL: http://mlflow:5000
+      CARPETA_MODELOS: /modelos
+      CARPETA_REGISTROS: /registros
+      BASE_DE_DATOS: postgresql://monitoreo:${POSTGRES_PASSWORD:-monitoreo}@db:5432/monitoreo
+      # va detrás de Caddy: se confía en sus encabezados (IP de quien entra y HTTPS); el puerto del
+      # servicio no se publica, solo Caddy llega a él
+      FORWARDED_ALLOW_IPS: "*"
+    volumes:
+      - ../../../Modelo_calidad_agua/modelos:/modelos:ro
+      - registros:/registros
+    depends_on:
+      db: {condition: service_healthy}
+      datos: {condition: service_healthy}
+    restart: unless-stopped
+
+  db:
+    image: timescale/timescaledb:2.17.2-pg16
+    environment:
+      POSTGRES_DB: monitoreo
+      POSTGRES_USER: monitoreo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-monitoreo}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U monitoreo -d monitoreo"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  datos:
+    image: ghcr.io/evproyectos/datos-simulador:${ETIQUETA:-latest}
+    environment:
+      TZ: America/Costa_Rica
+    volumes:
+      - ../../../Simulador_sensor/datos:/app/datos:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/estado', timeout=4)"]
+      interval: 10s
+      retries: 10
+    restart: unless-stopped
+
+  # manda las lecturas de la prueba como si llegaran ahora (los 31 días de precarga terminan ahora)
+  emisor:
+    image: ghcr.io/evproyectos/datos-simulador:${ETIQUETA:-latest}
+    command: ["python", "-m", "tiempo_real.emisor", "--url", "http://datos:8000", "--velocidad", "${VELOCIDAD:-real}",
+              "--precarga-dias", "31"]
+    environment:
+      TZ: America/Costa_Rica
+    volumes:
+      - ../../../Simulador_sensor/datos:/app/datos:ro
+    depends_on:
+      datos: {condition: service_healthy}
+      monitoreo: {condition: service_healthy}
+    restart: "no"
+
+  mlflow:
+    build:
+      dockerfile_inline: |
+        FROM python:3.13-slim
+        RUN pip install --no-cache-dir "mlflow==3.17.2"
+    command: ["mlflow", "ui", "--backend-store-uri", "sqlite:////mlflow/mlflow.db", "--host", "0.0.0.0",
+              "--port", "5000", "--workers", "1", "--allowed-hosts", "mlflow:5000"]
+    volumes:
+      - mlflow:/mlflow
+    restart: unless-stopped
+
+volumes:
+  caddy_datos:
+  caddy_config:
+  registros:
+  db:
+  mlflow:

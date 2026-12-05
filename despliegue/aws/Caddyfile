@@ -1,0 +1,7 @@
+# HTTPS para el tablero en AWS: Caddy saca el certificado de Let's Encrypt para el dominio y lo
+# renueva solo. El servicio de monitoreo pone sus propias cabeceras de seguridad (CSP y demás).
+{$DOMINIO} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy monitoreo:8001
+}

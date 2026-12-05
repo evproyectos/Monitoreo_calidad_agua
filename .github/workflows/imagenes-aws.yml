@@ -1,0 +1,100 @@
+# Construye las imágenes del servicio y del simulador, las publica en GitHub (ghcr.io) y, si la
+# máquina de la demostración está encendida, la actualiza (despliegue/aws/LEEME.md).
+name: Imágenes para AWS
+
+on:
+  push:
+    branches: [diez-sensores]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write              # para entrar a AWS con el rol de la plantilla, sin claves guardadas
+
+concurrency:
+  group: imagenes-aws
+  cancel-in-progress: true
+
+jobs:
+  imagenes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Servicio de monitoreo
+        uses: actions/checkout@v4
+        with:
+          path: Monitoreo_calidad_agua
+      - name: Rama de Modelo_calidad_agua
+        id: rama
+        run: |
+          RAMA="${GITHUB_REF_NAME}"
+          if git ls-remote --exit-code --heads https://github.com/evproyectos/Modelo_calidad_agua.git "$RAMA" > /dev/null; then
+            echo "ref=$RAMA" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=main" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Paquete de modelos
+        uses: actions/checkout@v4
+        with:
+          repository: evproyectos/Modelo_calidad_agua
+          ref: ${{ steps.rama.outputs.ref }}
+          path: Modelo_calidad_agua
+      - name: Simulador (repositorio privado)
+        uses: actions/checkout@v4
+        with:
+          repository: evproyectos/simulador_sensores
+          token: ${{ secrets.SIMULADOR_TOKEN }}
+          path: Simulador_sensor
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Imagen del servicio
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Monitoreo_calidad_agua/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/evproyectos/monitoreo-calidad-agua:latest
+            ghcr.io/evproyectos/monitoreo-calidad-agua:${{ github.sha }}
+          cache-from: type=gha,scope=monitoreo
+          cache-to: type=gha,mode=max,scope=monitoreo
+      - name: Imagen del simulador
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Monitoreo_calidad_agua/docker/datos.Dockerfile
+          push: true
+          tags: |
+            ghcr.io/evproyectos/datos-simulador:latest
+            ghcr.io/evproyectos/datos-simulador:${{ github.sha }}
+          cache-from: type=gha,scope=datos
+          cache-to: type=gha,mode=max,scope=datos
+
+  desplegar:
+    needs: imagenes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROL }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Actualizar la máquina si está encendida
+        run: |
+          ESTADO=$(aws ec2 describe-instances --instance-ids "${{ vars.AWS_MAQUINA }}" \
+                   --query 'Reservations[0].Instances[0].State.Name' --output text)
+          if [ "$ESTADO" != "running" ]; then
+            echo "La máquina está $ESTADO: tomará las imágenes nuevas la próxima vez que encienda." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          ID=$(aws ssm send-command --instance-ids "${{ vars.AWS_MAQUINA }}" --document-name AWS-RunShellScript \
+               --comment "Imágenes ${GITHUB_SHA::7}" \
+               --parameters 'commands=["bash /opt/alertas/Monitoreo_calidad_agua/despliegue/aws/arrancar.sh"]' \
+               --query Command.CommandId --output text)
+          aws ssm wait command-executed --command-id "$ID" --instance-id "${{ vars.AWS_MAQUINA }}" || true
+          aws ssm get-command-invocation --command-id "$ID" --instance-id "${{ vars.AWS_MAQUINA }}" \
+              --query '[Status, StandardOutputContent, StandardErrorContent]' --output text
+          echo "Máquina actualizada con ${GITHUB_SHA::7}." >> "$GITHUB_STEP_SUMMARY"

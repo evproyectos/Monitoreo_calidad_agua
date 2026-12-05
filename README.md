@@ -130,6 +130,11 @@ Los secretos van en el `.env` de esta carpeta, igual que sin Docker. Si el `.env
 en **https**://127.0.0.1:8001. `docker compose down` lo apaga; `docker compose down -v` borra
 también la base de datos (con los usuarios del dashboard).
 
+**En AWS, para la demostración:** `despliegue/aws/` tiene la plantilla de CloudFormation, el
+compose con HTTPS (Caddy y Let's Encrypt) y la guía paso a paso (`despliegue/aws/LEEME.md`).
+GitHub Actions construye las imágenes y enciende o apaga la máquina; queda en
+https://alertas-lalucha.duckdns.org.
+
 ## Instalación
 
 Desde `backend/`:

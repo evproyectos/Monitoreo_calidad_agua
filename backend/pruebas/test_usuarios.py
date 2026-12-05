@@ -216,6 +216,13 @@ def test_entrar_salir_y_cookie_segura(api):
     assert api.get("/api/estado").status_code == 401
 
 
+def test_detras_de_un_proxy_con_https_la_cookie_es_secure(api):
+    """En AWS el servicio va detrás de Caddy: llega por HTTP pero la página se abrió por HTTPS."""
+    assert "secure" not in entrar(api, "admin@asada.cr").headers["set-cookie"].lower()
+    api.base_url = "https://testserver"                    # lo que ve el servicio con X-Forwarded-Proto: https
+    assert "secure" in entrar(api, "admin@asada.cr").headers["set-cookie"].lower()
+
+
 def test_junta_ve_el_tablero_pero_no_administra(api):
     entrar(api, "beto@asada.cr")
     assert api.get("/api/estado").status_code == 200
