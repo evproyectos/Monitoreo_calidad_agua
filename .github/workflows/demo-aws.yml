@@ -1,0 +1,47 @@
+# Enciende o apaga la máquina de la demostración en AWS (despliegue/aws/LEEME.md).
+# Actions -> "Demo en AWS" -> Run workflow -> encender o apagar.
+name: Demo en AWS
+
+on:
+  workflow_dispatch:
+    inputs:
+      accion:
+        description: Qué hacer con la máquina
+        type: choice
+        options: [encender, apagar]
+        default: encender
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  maquina:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROL }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Apagar
+        if: inputs.accion == 'apagar'
+        run: |
+          aws ec2 stop-instances --instance-ids "${{ vars.AWS_MAQUINA }}" > /dev/null
+          aws ec2 wait instance-stopped --instance-ids "${{ vars.AWS_MAQUINA }}"
+          echo "Máquina apagada: ya no cobra por hora." >> "$GITHUB_STEP_SUMMARY"
+      - name: Encender
+        if: inputs.accion == 'encender'
+        run: |
+          aws ec2 start-instances --instance-ids "${{ vars.AWS_MAQUINA }}" > /dev/null
+          aws ec2 wait instance-running --instance-ids "${{ vars.AWS_MAQUINA }}"
+          URL="https://${{ vars.SUBDOMINIO || 'alertas-lalucha' }}.duckdns.org"
+          echo "Máquina encendida; esperando a que el tablero responda en $URL ..."
+          for i in $(seq 1 60); do                 # hasta 15 min: la primera vez baja imágenes y certificado
+            if curl -fsS -o /dev/null --max-time 10 "$URL/health"; then
+              echo "Tablero listo: $URL (se apaga solo a las horas configuradas)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "La máquina encendió pero el tablero todavía no responde en $URL." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
